@@ -81,7 +81,7 @@ flowchart TB
     INIT -->|Create API + Coordinator| COORD
     COORD -->|Poll data| API
     API -->|Layout, systemData, energy| GW
-    API -->|systemData (per optimizer)| WEB
+    API -->|systemData per optimizer| WEB
     COORD -->|Data dict| SENSOR
     SENSOR -->|Entities| U
 ```
