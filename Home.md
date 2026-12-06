@@ -90,8 +90,10 @@ The **SolarEdge Optimizers** integration pulls data from the SolarEdge monitorin
 ### Requirements
 
 - **Home Assistant** (tested with recent versions; Core **2026.8.1+** supported).
-- **Current version:** **2.5.0** (`manifest.json`); see `miscellaneous/20260925 Changes v2.5.0.md`
-  (duplicate inverter-slot collapse + removable devices). Prior hardening in
+- **Current version:** **2.6.2** (`manifest.json`); see `miscellaneous/20261203 Changes v2.6.2.md`
+  (rejected One password → 401 / reauth, Issue #82), `miscellaneous/20261128 Changes v2.6.1.md`
+  (multi-SMI displayOrder keep, Issue #80), `miscellaneous/20261119 Changes v2.6.0.md`
+  (SMI parent layout, Issue #74) and `miscellaneous/20261111 Changes v2.5.1.md`. Prior hardening in
   `miscellaneous/20260904 Changes v2.4.22.md`.
 - **SolarEdge monitoring account**: Site ID, username (email), password.
 - **Network**: Outbound HTTPS to `monitoring.solaredge.com` (legacy and SolarEdge One both use this host; SolarEdge One also uses `login.solaredge.com` for OAuth).
@@ -219,11 +221,11 @@ flowchart TD
     Str --> Opt
 ```
 
-- **Site** → **Inverters** → **Strings** → **Optimizers**.  
+- **Site** → **Inverters** (or **SMI** parents, v2.6.0+) → **Strings** → **Optimizers**.  
 - **Device names** include the site so multiple sites don’t clash:
-  **Site [site]**, **Inverter [site].[i]**, **String [site].[i].[s]**,
+  **Site [site]**, **Inverter [site].[i]** (or **SMI [site].[i]** on SMI layouts), **String [site].[i].[s]**,
   **Optimizer [site].[i].[s].[o]**
-  (e.g. Site 9999999, Inverter 9999999.1, String 9999999.1.1, Optimizer 9999999.1.1.1).  
+  (e.g. Site 9999999, Inverter 9999999.1 or SMI 9999999.1, String 9999999.1.1, Optimizer 9999999.1.1.1).  
 - **Device model and serial:** When using **SolarEdge One**, each **optimizer** device
   shows the optimizer **model** (e.g. P405-4RM4MRM-NA25) and serial number from the API.
   When the API provides a **panel type** (description, e.g. SunPower SPR-MAX3-400),
@@ -365,12 +367,17 @@ cache expires (30 min, `TEMPERATURE_CACHE_TTL`).
 
 ## 5. Installation
 
-### Via HACS (recommended)
+### Via Marketplace (recommended on Home Assistant 2026.11+)
 
-1. **HACS** → **Custom repositories** → add `https://github.com/AndrewTapp/solaredgeoptimizers` as **Integration**.  
-2. **Integrations** → find **SolarEdge Optimizers** → **Download**.  
-3. **Restart Home Assistant.**  
-4. **Settings** → **Devices & services** → **Add Integration** → search **SolarEdge Optimizers**.
+The built-in **Marketplace** replaces HACS. See [Marketplace](https://www.home-assistant.io/integrations/marketplace/).
+
+1. **Settings** → **Marketplace** (accept the first-use warning).  
+2. If the project is not in the catalog: upper right → **Add from link** → `https://github.com/AndrewTapp/solaredgeoptimizers` (GitHub connection required for custom repositories).  
+3. Open **SolarEdge Optimizers** / **SolarEdge Optimizers Data** → **Install**. Versioned releases use `solaredgeoptimizers.zip` from the GitHub Release (`hacs.json` `zip_release`; packaging unchanged). **v2.5.0 and earlier** still use the repository tree. Updates appear under **Settings** → **Updates**.  
+4. Restart Home Assistant if prompted.  
+5. **Settings** → **Devices & services** → **Add Integration** → search **SolarEdge Optimizers** (if setup did not open automatically).
+
+**Home Assistant 2026.10 or older:** use HACS → custom Integration repository with the same URL → Download. On upgrade to 2026.11+, HACS content migrates to the Marketplace automatically.
 
 ### Manual
 
@@ -378,7 +385,7 @@ cache expires (30 min, `TEMPERATURE_CACHE_TTL`).
 2. Restart Home Assistant.  
 3. Add the integration as above.
 
-Ensure `custom_components/solaredgeoptimizers/` contains at least: `__init__.py`, `api.py`, `api_dual.py`, `config_flow.py`, `const.py`, `coordinator.py`, `exceptions.py`, `manifest.json`, `sensor.py`, `solaredgeoptimizers.py`, `solaredge_one_api.py`, `strings.json`, and the `translations/` folder.
+Ensure `custom_components/solaredgeoptimizers/` contains at least: `__init__.py`, `api.py`, `api_dual.py`, `config_flow.py`, `const.py`, `coordinator.py`, `device_ids.py`, `device_info_compat.py` (**v2.6.2+**), `exceptions.py`, `manifest.json`, `sensor.py`, `solaredgeoptimizers.py`, `solaredge_one_api.py`, `strings.json`, and the `translations/` folder. A partial copy without `device_info_compat.py` fails at import on v2.6.2+.
 
 ---
 
@@ -685,14 +692,18 @@ logger:
 
 | Symptom | What to check |
 |--------|----------------|
-| Setup error `Requirements for solaredgeoptimizers not found: ['jsonfinder==0.4.2']` | Upgrade to **v2.4.21+** via HACS and restart. `manifest.json` `requirements` is `[]`; legacy `decodeResult` uses stdlib `json` only. |
+| Setup error `Requirements for solaredgeoptimizers not found: ['jsonfinder==0.4.2']` | Upgrade to **v2.4.21+** via the Marketplace (or manually) and restart. `manifest.json` `requirements` is `[]`; legacy `decodeResult` uses stdlib `json` only. |
 | “Invalid authentication” | Correct Site ID, email, password; account can log in at monitoring.solaredge.com. The integration tries SolarEdge One first and falls back to the legacy API; login succeeds if either returns 200. |
+| Login check **410** / “Legacy layout … Gone” / empty layout JSON | Legacy `…/layout/logical` is retired for many accounts (**v2.5.1+** logs this clearly). Dual login only surfaces 410 when **SolarEdge One also failed**. Enable **Use SolarEdge One**, confirm optimizers in the current portal UI, then re-authenticate / reload. **v2.6.2+ (Issue #82):** a wrong password is reported as 401 (**Re-authenticate**, `invalid_auth`), so a remaining 410 is a non-credential One failure — enable debug logging. |
+| Site uses **SMI-35** / Safety and Monitoring Interface only (Issue #74); no inverter devices | **v2.6.0+** maps One layout `FOLDER`/`SMI` parents like inverters (device name **SMI** `{site}.{n}`). Keep **Use SolarEdge One = Yes**; reload or re-add after upgrade. Sample: `miscellaneous/site_structure_christiangue.json`. Battery/meter folders remain ignored. |
+| `max_workers must be greater than 0` on lifetime energy | Fixed in **v2.5.1**: empty optimizer layouts skip the thread pool. Upgrade and reload; if data is still missing, One layout/auth is the real issue (see 410 row). |
+| Marketplace: *directory belongs to ProudElm/solaredgeoptimizers* ([Issue #73](https://github.com/AndrewTapp/solaredgeoptimizers/issues/73)) | Stale Marketplace ownership after HACS migration (same domain/folder as this fork), not a bad release zip. **Do not** Uninstall / Delete-and-uninstall ProudElm while set up. See README [Moving over from ProudElm](https://github.com/AndrewTapp/solaredgeoptimizers#moving-over-from-proudelm): disable Marketplace → remove ProudElm’s `"installed": true` from `.storage/marketplace.repositories` → re-enable → update. Or delete only the component folder, restart, reinstall AndrewTapp. Long-term: [core#190454](https://github.com/home-assistant/core/issues/190454). |
 | “Failed to connect” | Network, firewall, DNS; outbound HTTPS to monitoring.solaredge.com. |
 | Config entry not loading | Logs for `ConfigEntryNotReady`; first refresh may fail if API is slow or returns errors. |
 | Sensors stay 0 | Last measurement age: 1 h when Obtained from is One API, 2 h when Legacy API. Check “Last measurement”, Last polled, and Obtained from; debug logs for API responses. If using a non-English HA language, ensure you’re on a version that supports locale-aware measurement keys (e.g. “Leistung [W]” for German). |
 | Stale data after password change; no re-auth prompt | From **v2.4.20+**, use integration menu → **Update credentials** to enter new username/password without deleting the entry. Or **Reload** the integration / restart HA to surface **Re-authenticate**. **Configure** (cog) does not include credentials. Check logs for `Authentication failed during update (401)`. |
 | Slow first load | **SolarEdge One:** one batch POST for optimizer data; when cache is cold, parallel lifetime-energy fetch. **Legacy:** parallel per-optimizer requests. Layout and lifetime energy cached after first run. Full refresh timeout 30 min (`COORDINATOR_REFRESH_TIMEOUT_SEC`). Sensor entities are registered in startup batches (`ENTITY_ADD_BATCH_SIZE`, default 50) from v2.4.18. |
-| “Client unable to keep up with pending messages” / hundreds of registry updates at startup | From **v2.4.18**, the sensor platform registers entities in batches with event-loop yields instead of one bulk `async_add_entities` call. Update via HACS and restart. Lower `ENTITY_ADD_BATCH_SIZE` in `const.py` for a gentler load; raise it for faster setup on capable hardware. |
+| “Client unable to keep up with pending messages” / hundreds of registry updates at startup | From **v2.4.18**, the sensor platform registers entities in batches with event-loop yields instead of one bulk `async_add_entities` call. Update via the Marketplace and restart. Lower `ENTITY_ADD_BATCH_SIZE` in `const.py` for a gentler load; raise it for faster setup on capable hardware. |
 | Many optimizer sensors show **unknown** right after setup or **HA restart** | Often normal until coordinator data is applied: v2.4.18 batched registration calls `coordinator.async_update_listeners()` (sync) after the last batch; from **v2.4.21** optimizer sensors reapply coordinator data in `async_added_to_hass` when the coordinator already has data (replacing the old unused `async_restore_last_state` path). Wait for the next coordinator cycle if values never appear; check **Obtained from** and portal connectivity. |
 | Stale data after password change during light-check-only periods | From **v2.4.21+**, auth-like failures on the light-check path also raise `ConfigEntryAuthFailed`. Use **Update credentials** or check logs for `Authentication failed during light_check (401)`. |
 | Optimizer devices show as **Unnamed device** | Update to v2.4.18+ so optimizer devices are pre-registered in the sensor platform before entities link by identifier. **Remove and re-add** the integration if stale unnamed stub devices remain from v2.4.17. |
@@ -704,10 +715,12 @@ logger:
 | Duplicate entity IDs (e.g. sensor.power_2) | Use a unique Entity ID prefix per site, or ensure you’re on a version that uses path-based entity IDs. Trailing `_2` on an otherwise correct path (e.g. `power_1_0_1_2`) is HA registry disambiguation — remove/re-add if stale. |
 | Duplicate sensors/devices after optimizer or inverter swap | The integration uses position-based identity; after an update you should see one sensor per position. If you still have duplicates from before that change, **remove the integration** (Settings → Integrations → Delete) and **add it again** so the registry is cleaned and recreated with position-based devices. |
 | Extra inverter devices for one physical unit (e.g. `Inverter 1` + `1a`, Issue #66) | **v2.5.0+** collapses portal inverter rows that share the same display slot (ACTIVE / richest tree). Reload after upgrade, then **Delete** leftover ghost devices in the device UI (site parent cannot be removed). |
+| Only one SMI device on a multi-SMI site; second SMI/optimizers missing (Issue #80) | **v2.6.1+** keeps multiple ACTIVE parents that reuse `displayOrder` when each has optimizers; SMI slot key prefers portal name. Sample: `miscellaneous/site_structure_struktur.json`. Reload after upgrade. |
 | Two inverters (one with sensors, one with strings) | Usually caused by mismatched device IDs from an older release. **Remove the integration** and **add it again** so devices and entities are recreated with position/display-name IDs from the coordinator. |
-| “references a non existing via_device” on every startup | Fixed from **v2.4.17**: coordinator registers site/inverter/string devices before entities; entities link with identifiers-only `device_info` (`device_ids.link_device_info`). Update via HACS and restart; re-add the integration only if warnings persist on 2.4.17+. |
+| “references a non existing via_device” on every startup | Fixed from **v2.4.17**: coordinator registers site/inverter/string devices before entities; entities link with identifiers-only `device_info` (`device_ids.link_device_info`). Update via the Marketplace and restart; re-add the integration only if warnings persist on 2.4.17+. |
 | 403 Forbidden on inverter information | Non-fatal. The integration logs a warning; inverter and optimizer devices use position-based identity so model names may be missing but all sensors and devices work. |
 | Repeating 403 on per-optimizer lifetime energy | Non-fatal (lifetime may stay unknown for that serial). From **v2.4.22** the first 403 per serial is WARNING; later ones are DEBUG. |
+| Log: “reads `DeviceInfo['identifiers']`” / “calls `DeviceInfo.get(...)`” deprecated (Issue #84) | **v2.6.2+** reads `DeviceInfo` through `device_info_compat.py`, so the warning should stop after you update and restart. The warning is harmless today, but Home Assistant 2027.12.0 will stop dict-style access. |
 | TimeoutError on first load (many optimizers) | Full refresh has a 30-minute (1800 s) timeout (`COORDINATOR_REFRESH_TIMEOUT_SEC`). Lifetime energy is fetched in parallel when the cache is cold. If timeouts persist on very slow connections, check network or SolarEdge portal responsiveness; the coordinator logs a clear message when the timeout is reached. |
 | Entity IDs show a duplicate device + path pattern (e.g. `sensor.optimizer_1_1_1_power_1_1_1` instead of `sensor.power_1_1_1`) | Occurred when per-optimizer sensors used `has_entity_name=True` with a path in `suggested_object_id`. Current versions set `has_entity_name=False` for optimizers and use short translated labels for friendly names. Update to the latest release; remove and re-add the integration if old registry rows persist. |
 | "Read timed out" or "Error fetching data for optimizer …" (SolarEdge One) | Optimizer requests use a 60 s timeout and one retry. If timeouts persist, check network/firewall or SolarEdge status; enable debug logging to see "Timeout requesting optimizer data (retrying once)". |
@@ -717,7 +730,7 @@ logger:
 - **DNS/connection errors** (e.g. “Failed to resolve monitoring.solaredge.com”): Lifetime energy and aggregation fall back to cached or empty data so the coordinator still completes; next cycle will retry.  
 - **Read timed out / timeout errors**: Optimizer data requests (SolarEdge One) use a 60 s timeout and one automatic retry. If you see "Error fetching data for optimizer … Read timed out" or "Timeout requesting optimizer data (retrying once)" in logs, the first attempt timed out and the retry was used. If timeouts persist, check network latency, firewall, or SolarEdge portal status; the next poll will try again.
 - **Unload**: Coordinator `async_shutdown` runs before platform teardown. The legacy and One clients then wait within a bounded interval for tracked work, and the dual API closes both backends in a `finally` path. It logs one INFO close summary, or WARNING if a backend fails.
-- **Removing the integration**: Config-entry removal uses the same coordinator shutdown and API-close helpers before removing linked entities and devices. Delete from **Settings → Devices & services → Integrations** (not only HACS) so this cleanup runs.
+- **Removing the integration**: Config-entry removal uses the same coordinator shutdown and API-close helpers before removing linked entities and devices. Delete from **Settings → Devices & services → Integrations** (not only uninstalling the Marketplace package) so this cleanup runs.
 
 ---
 
@@ -732,11 +745,13 @@ solaredgeoptimizers/
 ├── api_dual.py            # SolarEdgeDualAPI: use_solaredge_one; when True tries One first then legacy, when False legacy only; exposes _obtained_from; close() both backends
 ├── config_flow.py         # Config flow, validation (dual API), format_config_entry_title, async_remove_entry (close API + shared cleanup helper)
 ├── device_ids.py          # Shared device registry identifiers; string_device_keys_for_registration, build_string_device_key_lookup; link_device_info (identifiers-only entity device_info)
-├── const.py               # DOMAIN, ENTITY_ADD_BATCH_SIZE, intervals, cache TTLs, sensor types, status helpers, parse_string/optimizer display names (incl. 1.1.1a suffix), build_optimizer_tasks, collapse_duplicate_inverter_slots, resolve_duplicate_indices, format_config_entry_title
+├── device_info_compat.py  # DeviceInfo helpers (v2.6.2+): device_info_identifiers, device_info_with_model; read/update DeviceInfo as dataclass or legacy dict (Issue #84)
+├── const.py               # DOMAIN, ENTITY_ADD_BATCH_SIZE, intervals, cache TTLs, sensor types, status helpers, parse_string/optimizer display names (incl. 1.1.1a suffix), build_optimizer_tasks, inverter_position_key, collapse_duplicate_inverter_slots, resolve_duplicate_indices, format_config_entry_title
 ├── exceptions.py          # SolarEdgeAPIError: custom exception for API/processing errors (used by legacy client)
 ├── coordinator.py         # DataUpdateCoordinator, adaptive polling, revert-to-One retry (30 min when from legacy), aggregation, _obtained_from, AggregationContext namedtuple, uses resolve_duplicate_indices from const.py
-├── hacs.json              # HACS metadata
-├── info.md                # Integration info (e.g. for HACS)
+├── hacs.json              # Marketplace metadata (zip_release + filename solaredgeoptimizers.zip; same format as former HACS)
+
+├── info.md                # Short integration summary (Marketplace listing / docs)
 ├── manifest.json         # Domain, version, requirements (empty; stdlib-only decode)
 ├── sensor.py              # Sensor entities; build_optimizer_tasks; _register_optimizer_devices; batched async_add_entities; capped/batch missing-optimizer backfill; async_added_to_hass reapply; _lookup_optimizer_data_item
 ├── solaredgeoptimizers.py # Legacy API client; _doRequest timeout; in-flight wait on close; stdlib decodeResult; data models
@@ -785,7 +800,8 @@ solaredgeoptimizers/
 | `build_optimizer_tasks()` | Build optimizer task list for sensor setup and coordinator position indexing (shared). |
 | `string_position_key_from_display_name()` | (inv, str) key for string duplicate resolution (ignores suffix). |
 | `make_duplicate_sort_key()` | Sort key for duplicate resolution: active first, then by serial. |
-| `collapse_duplicate_inverter_slots()` | Keep one inverter per display slot (ACTIVE / richest tree); drop portal phantoms (v2.5.0+). |
+| `collapse_duplicate_inverter_slots()` | Drop portal phantoms per display slot (v2.5.0+); keep multiple ACTIVE peers with optimizers (v2.6.1+ / Issue #80). |
+| `inverter_position_key()` | Parent slot key; SMI prefers portal name (v2.6.1+). |
 | `resolve_duplicate_indices()` | Letter suffixes (a, b, c...) for duplicate positions. |
 
 ### Device registry helpers (`device_ids.py`)
@@ -797,6 +813,13 @@ solaredgeoptimizers/
 | `inv_str_keys_from_entity_id_path()` / `inv_key_from_entity_id_path()` / `opt_keys_from_entity_id_path()` | Derive keys from `entity_id_path`, respecting `include_site_id_in_entity_id`. |
 | `format_config_entry_title()` | Substitute `%(siteid)s` in config entry title with fallback when template is malformed. |
 | `link_device_info()` | Identifiers-only `DeviceInfo` for entities; hierarchy is assigned once during device registration. |
+
+### DeviceInfo compatibility helpers (`device_info_compat.py`, v2.6.2+)
+
+| Function | Purpose |
+|----------|---------|
+| `device_info_identifiers()` | Read `identifiers` from a `DeviceInfo` as a dataclass (attribute) or legacy dict (Issue #84). Returns an empty set when absent. |
+| `device_info_with_model()` | Return a copy with `model` replaced (`dataclasses.replace` or dict copy). The original object is not mutated. |
 
 ---
 
